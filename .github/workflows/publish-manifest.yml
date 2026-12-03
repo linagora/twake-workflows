@@ -4,7 +4,8 @@ name: Publish manifest
 # when a vX.Y.Z tag is pushed (or <tag-prefix>X.Y.Z). The archive is
 # manifest/manifest.webapp and manifest/icon.svg; the version comes from the
 # tag and must match package.json (or package-json), so the manifest never
-# carries one in git.
+# carries one in git. `tag` publishes an existing tag from a manual run on
+# any branch.
 
 on:
   workflow_call:
@@ -13,6 +14,10 @@ on:
         description: Registry channel, dev, beta or stable
         type: string
         default: dev
+      tag:
+        description: Release tag to publish, defaults to the tag that triggered the run
+        type: string
+        default: ''
       tag-prefix:
         description: What comes before X.Y.Z in the release tag, frontend-v in a monorepo
         type: string
@@ -41,6 +46,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
+          ref: ${{ inputs.tag && format('refs/tags/{0}', inputs.tag) || '' }}
           persist-credentials: false
       - name: Use Node.js
         uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
@@ -50,22 +56,25 @@ jobs:
         id: version
         env:
           CHANNEL: ${{ inputs.channel }}
+          TAG: ${{ inputs.tag }}
           TAG_PREFIX: ${{ inputs.tag-prefix }}
           PACKAGE_JSON: ${{ inputs.package-json }}
         run: |
           set -euo pipefail
-          case "$GITHUB_REF" in
+          ref="${TAG:+refs/tags/$TAG}"
+          ref="${ref:-$GITHUB_REF}"
+          case "$ref" in
             "refs/tags/${TAG_PREFIX}"[0-9]*) ;;
-            *) echo "::error::Run on a ${TAG_PREFIX}X.Y.Z tag, got ${GITHUB_REF}"; exit 1 ;;
+            *) echo "::error::Run on a ${TAG_PREFIX}X.Y.Z tag, got ${ref}"; exit 1 ;;
           esac
-          version="${GITHUB_REF_NAME#"$TAG_PREFIX"}"
+          version="${ref#"refs/tags/$TAG_PREFIX"}"
           package_version="$(jq -r .version "$PACKAGE_JSON")"
           if [ "$version" != "$package_version" ]; then
             echo "::error::Tag version ${version} differs from ${PACKAGE_JSON} version ${package_version}"
             exit 1
           fi
           case "$CHANNEL" in
-            dev) published="${version}-dev.${GITHUB_SHA::7}" ;;
+            dev) sha="$(git rev-parse HEAD)"; published="${version}-dev.${sha::7}" ;;
             beta) published="${version}-beta.${GITHUB_RUN_NUMBER}" ;;
             stable) published="$version" ;;
             *) echo "::error::channel must be dev, beta or stable, got ${CHANNEL}"; exit 1 ;;
