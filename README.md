@@ -114,6 +114,38 @@ jobs:
 
 `with: channel: beta` or `stable` publishes to that channel instead of `dev`.
 
+To publish an existing tag to beta or stable by hand, once its image is deployed, add a manual trigger and pass `tag`:
+
+```yaml
+run-name: Publish manifest ${{ inputs.tag || github.ref_name }} to ${{ inputs.channel || 'dev' }}
+
+on:
+  push:
+    tags:
+      - 'v[0-9]+.[0-9]+.[0-9]+'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag to publish, vX.Y.Z
+        required: true
+      channel:
+        type: choice
+        options: [beta, stable]
+        required: true
+
+jobs:
+  publish:
+    uses: linagora/twake-workflows/.github/workflows/publish-manifest.yml@v1
+    with:
+      tag: ${{ inputs.tag }}
+      channel: ${{ inputs.channel || 'dev' }}
+    secrets:
+      REGISTRY_TOKEN: ${{ secrets.REGISTRY_TOKEN }}
+      DOWNCLOUD_SSH_KEY: ${{ secrets.DOWNCLOUD_SSH_KEY }}
+```
+
+Then `gh workflow run publish-manifest.yml -f tag=v1.2.0 -f channel=beta`, and the same with `channel=stable` later. A tag push leaves both inputs empty, so it still publishes to `dev`.
+
 In a monorepo whose tags carry a prefix, `tag-prefix` and `package-json` say where the version is:
 
 ```yaml
