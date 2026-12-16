@@ -46,6 +46,41 @@ jobs:
 
 Apps in the `linagora` organization can use `secrets: inherit` instead: it does not work across organizations.
 
+## bundle-analysis.yml
+
+Builds the app with [Rsdoctor](https://rsdoctor.rs) and posts one comment on the pull request comparing the bundle size with the base branch, with one row per rsbuild environment (`main`, `intents`, `services`...).
+
+An environment for the browser that holds several entry points gets one more row per entry point, such as `web-main` for the `main` entry of a `web` environment. That row counts the assets loaded when the page opens, without the chunks loaded later.
+
+Runs on the default branch upload the reports that pull requests are compared with. Until one has run, the comment shows the sizes without a comparison.
+
+The app must build to `build/` with `rsbuild-config-cozy-app` 0.10.0 or later.
+
+`.github/workflows/bundle-analysis.yml` in the app:
+
+```yaml
+name: Bundle analysis
+
+on:
+  pull_request:
+  push:
+    branches:
+      - master # or main
+
+jobs:
+  bundle-analysis:
+    uses: linagora/twake-workflows/.github/workflows/bundle-analysis.yml@v1
+    # A reusable workflow cannot have more permissions than its caller
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: write
+      issues: write
+    with:
+      # Defaults to ubuntu-latest
+      runs-on: linagora
+```
+
 ## publish-manifest.yml
 
 Publishes a standalone app to the registry: the archive holds only `manifest/manifest.webapp` and `manifest/icon.svg`, no code. The home and the bar open the URL held by the manifest's `client_url_flag` instead of a subdomain.

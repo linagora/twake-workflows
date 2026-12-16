@@ -1,0 +1,98 @@
+name: Bundle analysis
+
+on:
+  workflow_call:
+    inputs:
+      runs-on:
+        description: Runner label of the job
+        type: string
+        default: ubuntu-latest
+
+jobs:
+  bundle-analysis:
+    name: Bundle analysis
+    runs-on: ${{ inputs.runs-on }}
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      # Downloads the reports uploaded by the runs on the base branch
+      actions: read
+      # Posts the comment on the pull request
+      pull-requests: write
+      issues: write
+    # github.workflow is the caller's name here; the suffix keeps this group distinct from a caller's own group
+    concurrency:
+      group: ${{ github.workflow }}-bundle-analysis-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+      cancel-in-progress: true
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Enable Corepack
+        run: corepack enable
+      - name: Use Node.js
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version-file: '.nvmrc'
+          cache: yarn
+      - name: Install dependencies
+        run: yarn install --immutable
+      - name: Build with Rsdoctor
+        run: yarn build
+        env:
+          # rsbuild-config-cozy-app registers the Rsdoctor plugin on this variable
+          RSDOCTOR: true
+          # Rsdoctor then writes one JSON report per rsbuild environment and starts no server
+          RSDOCTOR_OUTPUT: json
+      # Rsdoctor writes the report of the first environment in build/ and the
+      # others in build/compilers/<environment>/. The action names a row after
+      # the folder holding its report, so each report moves to a folder named
+      # after its environment.
+      - name: Name the reports
+        run: |
+          test -f build/rsdoctor-data.json \
+            || { echo "::error::build/rsdoctor-data.json is missing: the app needs rsbuild-config-cozy-app 0.10.0 or later"; exit 1; }
+          node --input-type=module <<'EOF'
+          import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+
+          const file = 'rsdoctor-data.json'
+          const save = (name, write) => {
+            // The action never names a row after a folder called "public"
+            const dir = `rsdoctor/${name === 'public' ? 'public-target' : name}`
+            mkdirSync(dir, { recursive: true })
+            write(`${dir}/${file}`)
+          }
+
+          const others = existsSync('build/compilers')
+            ? readdirSync('build/compilers').map(dir => `build/compilers/${dir}/${file}`)
+            : []
+          for (const path of [`build/${file}`, ...others]) {
+            const report = JSON.parse(readFileSync(path, 'utf8'))
+            const name = report.name ?? 'main'
+            save(name, to => renameSync(path, to))
+
+            // An environment for the browser with several entry points also gets
+            // one small report per entry point: the assets loaded when that page
+            // opens, without the chunks loaded later.
+            const { chunkGraph, configs } = report.data
+            const isWeb = [configs[0].config.target].flat().includes('web')
+            if (!isWeb || chunkGraph.entrypoints.length < 2) continue
+            for (const entry of chunkGraph.entrypoints) {
+              const slice = {
+                assets: chunkGraph.assets.filter(asset => entry.assets.includes(asset.path)),
+                chunks: chunkGraph.chunks.filter(chunk => entry.chunks.includes(chunk.id)),
+                entrypoints: [entry]
+              }
+              save(`${name}-${entry.name}`, to =>
+                writeFileSync(to, JSON.stringify({ data: { chunkGraph: slice } }))
+              )
+            }
+          }
+          EOF
+      - name: Compare with the base branch
+        uses: web-infra-dev/rsdoctor-action@d5bda00d0d6e966f75130e0634502ce63dc7b9d8 # v1.2.1
+        with:
+          # One row per report, all in one comment
+          file_path: rsdoctor/*/rsdoctor-data.json
+          target_branch: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.ref || github.event.repository.default_branch }}
