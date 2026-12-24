@@ -1,11 +1,12 @@
 name: Publish manifest
 
 # Publishes a standalone app (its manifest and icon, no code) to the registry
-# when a vX.Y.Z tag is pushed (or <tag-prefix>X.Y.Z). The archive is
-# manifest/manifest.webapp and manifest/icon.svg; the version comes from the
-# tag and must match package.json (or package-json), so the manifest never
-# carries one in git. `tag` publishes an existing tag from a manual run on
-# any branch.
+# when a vX.Y.Z tag is pushed (or <tag-prefix>X.Y.Z), or to the dev channel
+# when the default branch is pushed. The archive is manifest/manifest.webapp
+# and manifest/icon.svg; the version comes from the tag and must match
+# package.json (or package-json), so the manifest never carries one in git.
+# On the default branch it comes from package.json. `tag` publishes an
+# existing tag from a manual run on any branch.
 
 on:
   workflow_call:
@@ -52,9 +53,10 @@ jobs:
         uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: 22
-      - name: Version from the tag
+      - name: Version from the tag or the default branch
         id: version
         env:
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
           CHANNEL: ${{ inputs.channel }}
           TAG: ${{ inputs.tag }}
           TAG_PREFIX: ${{ inputs.tag-prefix }}
@@ -63,16 +65,24 @@ jobs:
           set -euo pipefail
           ref="${TAG:+refs/tags/$TAG}"
           ref="${ref:-$GITHUB_REF}"
-          case "$ref" in
-            "refs/tags/${TAG_PREFIX}"[0-9]*) ;;
-            *) echo "::error::Run on a ${TAG_PREFIX}X.Y.Z tag, got ${ref}"; exit 1 ;;
-          esac
-          version="${ref#"refs/tags/$TAG_PREFIX"}"
           package_version="$(jq -r .version "$PACKAGE_JSON")"
-          if [ "$version" != "$package_version" ]; then
-            echo "::error::Tag version ${version} differs from ${PACKAGE_JSON} version ${package_version}"
-            exit 1
-          fi
+          case "$ref" in
+            "refs/tags/${TAG_PREFIX}"[0-9]*)
+              version="${ref#"refs/tags/$TAG_PREFIX"}"
+              if [ "$version" != "$package_version" ]; then
+                echo "::error::Tag version ${version} differs from ${PACKAGE_JSON} version ${package_version}"
+                exit 1
+              fi
+              ;;
+            "refs/heads/${DEFAULT_BRANCH}")
+              if [ "$CHANNEL" != dev ]; then
+                echo "::error::The ${DEFAULT_BRANCH} branch only publishes to dev, got ${CHANNEL}"
+                exit 1
+              fi
+              version="$package_version"
+              ;;
+            *) echo "::error::Run on a ${TAG_PREFIX}X.Y.Z tag or on ${DEFAULT_BRANCH}, got ${ref}"; exit 1 ;;
+          esac
           case "$CHANNEL" in
             dev) sha="$(git rev-parse HEAD)"; published="${version}-dev.${sha::7}" ;;
             beta) published="${version}-beta.${GITHUB_RUN_NUMBER}" ;;
