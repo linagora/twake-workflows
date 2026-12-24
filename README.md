@@ -50,7 +50,7 @@ Apps in the `linagora` organization can use `secrets: inherit` instead: it does 
 
 Publishes a standalone app to the registry: the archive holds only `manifest/manifest.webapp` and `manifest/icon.svg`, no code. The home and the bar open the URL held by the manifest's `client_url_flag` instead of a subdomain.
 
-The version comes from the `vX.Y.Z` tag (or `<tag-prefix>X.Y.Z`) and must equal the one in `package.json` (or `package-json`), so the manifest carries no `version` in git (the workflow sets it, and sets `icon` to `icon.svg`). The archive goes to downcloud and the version to the `dev` channel as `X.Y.Z-dev.<commit>` unless `channel` says `beta` (`X.Y.Z-beta.<run>`) or `stable` (`X.Y.Z`). `<run>` is the run number of the app's workflow, which counts all its runs, so it only goes up.
+The version comes from the `vX.Y.Z` tag (or `<tag-prefix>X.Y.Z`), or from `package.json` on a push to the default branch, and a tag version must equal the one in `package.json` (or `package-json`), so the manifest carries no `version` in git (the workflow sets it, and sets `icon` to `icon.svg`). The archive goes to downcloud and the version to the `dev` channel as `X.Y.Z-dev.<commit>` unless `channel` says `beta` (`X.Y.Z-beta.<run>`) or `stable` (`X.Y.Z`). `<run>` is the run number of the app's workflow, which counts all its runs, so it only goes up.
 
 `manifest/manifest.webapp` in the app (`client_url_flag` is the flag holding the app URL on each context):
 
@@ -145,6 +145,19 @@ jobs:
 ```
 
 Then `gh workflow run publish-manifest.yml -f tag=v1.2.0 -f channel=beta`, and the same with `channel=stable` later. A tag push leaves both inputs empty, so it still publishes to `dev`.
+
+To also publish to `dev` at each merge on the default branch, whenever the manifest changes, add a branch trigger:
+
+```yaml
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - 'manifest/**'
+```
+
+The version is then the one in `package.json` (or `package-json`), published as `X.Y.Z-dev.<commit>`. Only `dev` accepts a branch run: `beta` and `stable` need a tag.
 
 In a monorepo whose tags carry a prefix, `tag-prefix` and `package-json` say where the version is:
 
